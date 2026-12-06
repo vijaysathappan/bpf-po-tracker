@@ -1,0 +1,14 @@
+{
+  "name": "bpf-po-invoice-tracker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bipolar Factory PO-to-Invoice Lifecycle Tracker (Python + FastAPI + React)",
+  "scripts": {
+    "build": "npm --prefix client run build",
+    "start": "backend/.venv/Scripts/python.exe -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 4000",
+    "dev:api": "backend/.venv/Scripts/python.exe -m uvicorn app.main:app --app-dir backend --reload --port 4000",
+    "dev:ui": "npm --prefix client run dev",
+    "backup": "backend/.venv/Scripts/python.exe backend/scripts/backup.py",
+    "test": "backend/.venv/Scripts/python.exe -m pytest backend/tests -v"
+  }
+}

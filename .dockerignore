@@ -1,0 +1,12 @@
+.git
+.github
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/node_modules
+client/dist
+backend/data/*.sqlite*
+backend/uploads/*
+backend/backups/*
+.env
+*.log

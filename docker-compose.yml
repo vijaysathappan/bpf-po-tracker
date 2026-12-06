@@ -1,0 +1,37 @@
+services:
+  bpf-tracker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: bpf-po-invoice-tracker:latest
+    container_name: bpf-po-invoice-tracker
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: "4000"
+      NODE_ENV: "production"
+      EXPOSE_DEV_OTP: "${EXPOSE_DEV_OTP:-false}"
+      DB_PATH: "/app/backend/data/tracker.sqlite"
+      UPLOAD_DIR: "/app/backend/uploads"
+      BACKUP_DIR: "/app/backend/backups"
+      MISTRAL_API_KEY: "${MISTRAL_API_KEY:-}"
+      MISTRAL_OCR_MODEL: "${MISTRAL_OCR_MODEL:-mistral-ocr-latest}"
+      MISTRAL_EXTRACT_MODEL: "${MISTRAL_EXTRACT_MODEL:-mistral-small-latest}"
+      SMTP_HOST: "${SMTP_HOST:-smtp.gmail.com}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_APP_PASSWORD: "${SMTP_APP_PASSWORD:-}"
+      GMAIL_SENDER_ADDRESS: "${GMAIL_SENDER_ADDRESS:-accounts@bipolarfactory.com}"
+      ZOHO_CLIENT_ID: "${ZOHO_CLIENT_ID:-}"
+      ZOHO_CLIENT_SECRET: "${ZOHO_CLIENT_SECRET:-}"
+      ZOHO_REFRESH_TOKEN: "${ZOHO_REFRESH_TOKEN:-}"
+      ZOHO_ORG_ID: "${ZOHO_ORG_ID:-}"
+      CLAUDE_READ_API_KEY: "${CLAUDE_READ_API_KEY:-}"
+    volumes:
+      - ./backend/data:/app/backend/data
+      - ./backend/uploads:/app/backend/uploads
+      - ./backend/backups:/app/backend/backups
