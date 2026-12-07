@@ -1,0 +1,19 @@
+Bipolar Factory Order-to-Cash Platform deployed!
+
+Components:
+  - Frontend Service: {{ include "bpf-tracker.frontendName" . }}:{{ .Values.frontend.service.port }}
+  - Backend Service : {{ include "bpf-tracker.backendName" . }}:{{ .Values.backend.service.port }}
+{{- if .Values.ingress.enabled }}
+
+External URL(s):
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}
+{{- end }}
+{{- else }}
+
+To access locally via port-forward:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "bpf-tracker.frontendName" . }} 3000:{{ .Values.frontend.service.port }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "bpf-tracker.backendName" . }} 4000:{{ .Values.backend.service.port }}
+
+Then open http://localhost:3000 (Frontend -> proxies /api/* to Backend :4000)
+{{- end }}

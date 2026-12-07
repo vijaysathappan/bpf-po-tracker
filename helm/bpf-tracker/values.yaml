@@ -1,0 +1,130 @@
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  automount: true
+  annotations: {}
+  name: ""
+
+imagePullSecrets: []
+
+# ==================== Frontend (Nginx SPA + /api Reverse Proxy) ====================
+frontend:
+  replicaCount: 2
+  image:
+    repository: bpf-po-tracker-frontend
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 3000
+    targetPort: 3000
+    annotations: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 75
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+    fsGroup: 101
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ==================== Backend (Python FastAPI + SQLite/Uploads) ====================
+backend:
+  # Keep replicaCount=1 when using a ReadWriteOnce SQLite PVC
+  replicaCount: 1
+  image:
+    repository: bpf-po-tracker-backend
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 4000
+    targetPort: 4000
+    annotations: {}
+  persistence:
+    enabled: true
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+    existingClaim: ""
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ==================== Non-Secret Application Config ====================
+config:
+  NODE_ENV: production
+  ALLOWED_EMAIL_DOMAIN: "@bipolarfactory.com"
+  OTP_TTL_MINUTES: "10"
+  SESSION_TTL_HOURS: "24"
+  EXPOSE_DEV_OTP: "false"
+  MISTRAL_API_BASE_URL: "https://api.mistral.ai"
+  MISTRAL_OCR_MODEL: "mistral-ocr-latest"
+  MISTRAL_EXTRACT_MODEL: "mistral-small-latest"
+  MISTRAL_TIMEOUT_SECONDS: "60"
+  SMTP_HOST: "smtp.gmail.com"
+  SMTP_PORT: "587"
+  GMAIL_SENDER_ADDRESS: "accounts@bipolarfactory.com"
+  ZOHO_DOMAIN: "https://www.zohoapis.in"
+  ZOHO_ACCOUNTS_DOMAIN: "https://accounts.zoho.in"
+  ZOHO_SYNC_INTERVAL_SECONDS: "900"
+
+# ==================== Secrets (use existingSecret OR set via --set / values) ====================
+secrets:
+  existingSecret: ""
+  MISTRAL_API_KEY: ""
+  SMTP_USER: ""
+  SMTP_APP_PASSWORD: ""
+  ZOHO_CLIENT_ID: ""
+  ZOHO_CLIENT_SECRET: ""
+  ZOHO_REFRESH_TOKEN: ""
+  ZOHO_ORG_ID: ""
+  CLAUDE_READ_API_KEY: ""
+
+# ==================== Ingress (Routes /api -> backend:4000 and / -> frontend:3000) ====================
+ingress:
+  enabled: false
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+  hosts:
+    - host: tracker.bipolarfactory.com
+  tls: []
+  #  - secretName: bpf-tracker-tls
+  #    hosts:
+  #      - tracker.bipolarfactory.com

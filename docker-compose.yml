@@ -1,13 +1,13 @@
 services:
-  bpf-tracker:
+  backend:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
-    image: bpf-po-invoice-tracker:latest
-    container_name: bpf-po-invoice-tracker
+    image: bpf-po-tracker-backend:latest
+    container_name: bpf-po-tracker-backend
     restart: unless-stopped
     ports:
-      - "4000:4000"
+      - "${BACKEND_PORT:-4000}:4000"
     env_file:
       - path: .env
         required: false
@@ -15,9 +15,9 @@ services:
       PORT: "4000"
       NODE_ENV: "production"
       EXPOSE_DEV_OTP: "${EXPOSE_DEV_OTP:-false}"
-      DB_PATH: "/app/backend/data/tracker.sqlite"
-      UPLOAD_DIR: "/app/backend/uploads"
-      BACKUP_DIR: "/app/backend/backups"
+      DB_PATH: "/app/data/tracker.sqlite"
+      UPLOAD_DIR: "/app/uploads"
+      BACKUP_DIR: "/app/backups"
       MISTRAL_API_KEY: "${MISTRAL_API_KEY:-}"
       MISTRAL_OCR_MODEL: "${MISTRAL_OCR_MODEL:-mistral-ocr-latest}"
       MISTRAL_EXTRACT_MODEL: "${MISTRAL_EXTRACT_MODEL:-mistral-small-latest}"
@@ -32,6 +32,35 @@ services:
       ZOHO_ORG_ID: "${ZOHO_ORG_ID:-}"
       CLAUDE_READ_API_KEY: "${CLAUDE_READ_API_KEY:-}"
     volumes:
-      - ./backend/data:/app/backend/data
-      - ./backend/uploads:/app/backend/uploads
-      - ./backend/backups:/app/backend/backups
+      - ./backend/data:/app/data
+      - ./backend/uploads:/app/uploads
+      - ./backend/backups:/app/backups
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    image: bpf-po-tracker-frontend:latest
+    container_name: bpf-po-tracker-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    environment:
+      FRONTEND_PORT: "3000"
+      API_UPSTREAM_HOST: "backend"
+      API_UPSTREAM_PORT: "4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

@@ -1,0 +1,16 @@
+apiVersion: v2
+name: bpf-tracker
+description: Bipolar Factory Order-to-Cash Platform (Split React/Nginx Frontend + Python FastAPI Backend)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - fastapi
+  - react
+  - purchase-order
+  - order-to-cash
+  - mistral-ocr
+home: https://github.com/bipolarfactory/purchase_order
+maintainers:
+  - name: Bipolar Factory Platform Team
+    email: accounts@bipolarfactory.com
