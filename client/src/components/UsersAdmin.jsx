@@ -72,7 +72,7 @@ export function UsersAdmin({ currentUser }) {
         <div>
           <h3 className="card-title">Users &amp; Role-Based Access Control</h3>
           <p className="card-subtitle">
-            Only @bipolarfactory.com users can sign in. Role changes and soft-deletes are logged immutably.
+            Only @bipolarfactory.com and @gmail.com users can sign in. Role changes and soft-deletes are logged immutably.
           </p>
         </div>
         <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
@@ -241,11 +241,11 @@ function NewUserModal({ onClose, onCreated }) {
               />
             </div>
             <div className="form-field">
-              <label>Work Email (@bipolarfactory.com) *</label>
+              <label>Email (@bipolarfactory.com or @gmail.com) *</label>
               <input
                 type="email"
                 className="input"
-                placeholder="karthik@bipolarfactory.com"
+                placeholder="karthik@bipolarfactory.com or name@gmail.com"
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
                 required

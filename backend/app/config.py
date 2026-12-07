@@ -40,7 +40,10 @@ class Settings:
     upload_dir: str = os.getenv("UPLOAD_DIR", str(DEFAULT_RUNTIME_ROOT / "uploads"))
     backup_dir: str = os.getenv("BACKUP_DIR", str(DEFAULT_RUNTIME_ROOT / "backups"))
     client_dist_dir: str = str(PROJECT_ROOT / "client" / "dist")
-    allowed_email_domain: str = os.getenv("ALLOWED_EMAIL_DOMAIN", "@bipolarfactory.com")
+    allowed_email_domain: str = os.getenv(
+        "ALLOWED_EMAIL_DOMAIN",
+        os.getenv("ALLOWED_EMAIL_DOMAINS", "@bipolarfactory.com,@gmail.com"),
+    )
     otp_ttl_minutes: int = int(os.getenv("OTP_TTL_MINUTES", "10"))
     session_ttl_hours: int = int(os.getenv("SESSION_TTL_HOURS", "24"))
     expose_dev_otp: bool = os.getenv("EXPOSE_DEV_OTP", "true").lower() != "false"
@@ -52,15 +55,31 @@ class Settings:
     mistral_extract_model: str = os.getenv("MISTRAL_EXTRACT_MODEL", "mistral-small-latest")
     mistral_timeout_seconds: float = float(os.getenv("MISTRAL_TIMEOUT_SECONDS", "60"))
 
-    # Gmail / SMTP
+    # Gmail / SMTP & Notification Providers
+    email_provider: str = os.getenv("EMAIL_PROVIDER", "smtp").strip().lower()
     smtp_host: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
-    smtp_user: str = os.getenv("SMTP_USER", "")
-    smtp_app_password: str = os.getenv("SMTP_APP_PASSWORD", "")
-    gmail_sender_address: str = os.getenv("GMAIL_SENDER_ADDRESS", "")
+    smtp_security: str = os.getenv("SMTP_SECURITY", "starttls").strip().lower()
+    smtp_user: str = os.getenv("SMTP_USER", "").strip() or os.getenv("SMTP_USERNAME", "").strip()
+    smtp_app_password: str = os.getenv("SMTP_APP_PASSWORD", "").strip() or os.getenv("SMTP_PASSWORD", "").strip()
+    gmail_sender_address: str = os.getenv("GMAIL_SENDER_ADDRESS", "").strip() or os.getenv("EMAIL_FROM", "").strip()
+    sms_provider: str = os.getenv("SMS_PROVIDER", "console").strip().lower()
     gmail_client_id: str = os.getenv("GMAIL_CLIENT_ID", "")
     gmail_client_secret: str = os.getenv("GMAIL_CLIENT_SECRET", "")
     gmail_refresh_token: str = os.getenv("GMAIL_REFRESH_TOKEN", "")
+
+    @property
+    def allowed_email_domains(self) -> tuple[str, ...]:
+        domains: list[str] = []
+        for raw in self.allowed_email_domain.split(","):
+            item = raw.strip().lower()
+            if not item:
+                continue
+            if not item.startswith("@"):
+                item = f"@{item}"
+            if item not in domains:
+                domains.append(item)
+        return tuple(domains) or ("@bipolarfactory.com", "@gmail.com")
 
     # Read-only Zoho Books OAuth
     zoho_client_id: str = os.getenv("ZOHO_CLIENT_ID", "")

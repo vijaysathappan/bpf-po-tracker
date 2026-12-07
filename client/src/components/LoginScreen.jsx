@@ -79,7 +79,7 @@ export function LoginScreen({ onAuthenticated }) {
 
           <div style={{ display: 'grid', gap: 14, maxWidth: 460 }}>
             {[
-              'Corporate @bipolarfactory.com Email-OTP access control with audit trails',
+              'Authorized @bipolarfactory.com & @gmail.com Email-OTP access control with audit trails',
               'Unified serial & courier docket tracking with automated store rollout visibility',
               'Automated multi-store billing packets, approvals, and payment reconciliation',
             ].map((item) => (
@@ -108,7 +108,7 @@ export function LoginScreen({ onAuthenticated }) {
             Sign in to BPF Workspace
           </h1>
           <p style={{ margin: '0 0 22px', fontSize: 13, color: 'var(--text-muted)' }}>
-            Enter your authorized <span className="mono">@bipolarfactory.com</span> address to receive a one-time passcode.
+            Enter your authorized <span className="mono">@bipolarfactory.com</span> or <span className="mono">@gmail.com</span> address to receive a one-time passcode.
           </p>
 
           {error && <div className="alert-box alert-error">{error}</div>}
@@ -116,7 +116,7 @@ export function LoginScreen({ onAuthenticated }) {
           {step === 'email' ? (
             <form onSubmit={handleRequestOtp}>
               <div className="form-field" style={{ marginBottom: 16 }}>
-                <label htmlFor="login-email">Work Email</label>
+                <label htmlFor="login-email">Work / Authorized Email</label>
                 <div style={{ position: 'relative' }}>
                   <Mail
                     size={16}
@@ -127,7 +127,7 @@ export function LoginScreen({ onAuthenticated }) {
                     type="email"
                     className="input"
                     style={{ width: '100%', paddingLeft: 38 }}
-                    placeholder="name@bipolarfactory.com"
+                    placeholder="name@bipolarfactory.com or name@gmail.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required

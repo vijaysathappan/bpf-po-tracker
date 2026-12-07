@@ -4,13 +4,26 @@ import sqlite3
 from .services.audit import log_activity
 
 
+def _ensure_seeded_admins(db: sqlite3.Connection) -> None:
+    db.execute(
+        """
+        INSERT INTO users (email, full_name, role, is_active)
+        SELECT ?, ?, 'admin', 1
+        WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(?))
+        """,
+        ("vjsathappan@gmail.com", "Vijay Sathappan", "vjsathappan@gmail.com"),
+    )
+
+
 def seed_database(db: sqlite3.Connection) -> None:
     row = db.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
     if row and row["cnt"] > 0:
+        _ensure_seeded_admins(db)
         return
 
     users = [
         ("vimal@bipolarfactory.com", "Vimal Kumar", "admin"),
+        ("vjsathappan@gmail.com", "Vijay Sathappan", "admin"),
         ("dispatch@bipolarfactory.com", "Arjun Rao (Ops)", "operations"),
         ("support@bipolarfactory.com", "Meera Nair (Support)", "support"),
         ("accounts@bipolarfactory.com", "Priya Sharma (Accounts)", "accounts"),

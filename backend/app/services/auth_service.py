@@ -13,6 +13,8 @@ from .audit import log_activity
 
 
 def _send_otp_via_smtp(recipient_email: str, full_name: str, otp_code: str) -> bool:
+    if settings.email_provider == "console":
+        return False
     smtp_user = settings.smtp_user.strip()
     smtp_pass = settings.smtp_app_password.strip()
     if not smtp_user or not smtp_pass:
@@ -21,7 +23,7 @@ def _send_otp_via_smtp(recipient_email: str, full_name: str, otp_code: str) -> b
     sender = settings.gmail_sender_address.strip() or smtp_user
     msg = EmailMessage()
     msg["Subject"] = f"Bipolar Factory Login Code: {otp_code}"
-    msg["From"] = f"Bipolar Factory Tracker <{sender}>"
+    msg["From"] = sender if ("<" in sender and ">" in sender) else f"BPF Application <{sender}>"
     msg["To"] = recipient_email
     msg.set_content(
         f"Hi {full_name},\n\n"
@@ -44,10 +46,19 @@ def _send_otp_via_smtp(recipient_email: str, full_name: str, otp_code: str) -> b
         subtype="html",
     )
 
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(smtp_user, smtp_pass)
-        server.send_message(msg)
+    security = settings.smtp_security.strip().lower()
+    if security == "ssl" or (security == "auto" and settings.smtp_port == 465):
+        with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+            server.ehlo()
+            if security != "none":
+                server.starttls()
+                server.ehlo()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
     return True
 
 
@@ -59,15 +70,24 @@ def normalize_email(email: str | None) -> str:
     return str(email or "").strip().lower()
 
 
+def format_allowed_domains() -> str:
+    return " or ".join(settings.allowed_email_domains)
+
+
 def validate_bpf_email(email: str) -> bool:
     clean = normalize_email(email)
-    return clean.endswith(settings.allowed_email_domain) and len(clean) > len(settings.allowed_email_domain)
+    if not clean or " " in clean or clean.count("@") != 1:
+        return False
+    local, _, domain_part = clean.partition("@")
+    if not local:
+        return False
+    return f"@{domain_part}" in settings.allowed_email_domains
 
 
 def request_otp(db: sqlite3.Connection, raw_email: str | None) -> dict[str, Any]:
     email = normalize_email(raw_email)
     if not validate_bpf_email(email):
-        raise ApiError(f"Only {settings.allowed_email_domain} email accounts are permitted.", status_code=403)
+        raise ApiError(f"Only {format_allowed_domains()} email accounts are permitted.", status_code=403)
 
     user = db.execute(
         "SELECT id, email, full_name, role, is_active FROM users WHERE lower(email) = ? AND deleted_at IS NULL",
@@ -97,7 +117,7 @@ def request_otp(db: sqlite3.Connection, raw_email: str | None) -> dict[str, Any]
     )
 
     smtp_sent = False
-    if settings.smtp_user.strip() and settings.smtp_app_password.strip():
+    if settings.email_provider != "console" and settings.smtp_user.strip() and settings.smtp_app_password.strip():
         try:
             smtp_sent = _send_otp_via_smtp(user["email"], user["full_name"], otp_code)
         except Exception as exc:

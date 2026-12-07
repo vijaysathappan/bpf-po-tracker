@@ -55,6 +55,9 @@ def ctx():
     tmp_backups = tempfile.mkdtemp(prefix="bpf-py-bk-")
     settings.upload_dir = tmp_uploads
     settings.backup_dir = tmp_backups
+    settings.smtp_user = ""
+    settings.smtp_app_password = ""
+    settings.expose_dev_otp = True
 
     db = open_database(":memory:")
     app = create_app(db, seed=True, enable_scheduler=False)
@@ -97,7 +100,8 @@ def test_iter1_schema_otp_rbac_dispatch_audit(ctx):
     assert health.json()["backend"] == "python-fastapi"
 
     # OTP domain lock + replay + logout revocation
-    assert c.post("/api/auth/request-otp", json={"email": "intruder@gmail.com"}).status_code == 403
+    assert c.post("/api/auth/request-otp", json={"email": "intruder@example.com"}).status_code == 403
+    assert c.post("/api/auth/request-otp", json={"email": "nobody@gmail.com"}).status_code == 404
     assert c.post("/api/auth/request-otp", json={"email": "nobody@bipolarfactory.com"}).status_code == 404
 
     otp1 = c.post("/api/auth/request-otp", json={"email": "vimal@bipolarfactory.com"}).json()["devOtpPreview"]
@@ -113,6 +117,9 @@ def test_iter1_schema_otp_rbac_dispatch_audit(ctx):
 
     # Financial masking & RBAC
     admin = login_as(c, "vimal@bipolarfactory.com")
+    gmail_admin = login_as(c, "vjsathappan@gmail.com")
+    assert gmail_admin["user"]["role"] == "admin"
+    assert gmail_admin["user"]["canSeeFinancials"] is True
     ops = login_as(c, "dispatch@bipolarfactory.com")
     support = login_as(c, "support@bipolarfactory.com")
     accounts = login_as(c, "accounts@bipolarfactory.com")
@@ -143,6 +150,11 @@ def test_iter1_schema_otp_rbac_dispatch_audit(ctx):
     assert c.get("/api/users", headers=auth_headers(ops)).status_code == 403
     new_u = c.post("/api/users", json={"email": "pyops@bipolarfactory.com", "fullName": "Py Ops", "role": "operations"}, headers=auth_headers(admin))
     assert new_u.status_code == 201
+    gmail_u = c.post("/api/users", json={"email": "gmailops@gmail.com", "fullName": "Gmail Ops", "role": "operations"}, headers=auth_headers(admin))
+    assert gmail_u.status_code == 201
+    gmail_login = login_as(c, "gmailops@gmail.com")
+    assert gmail_login["user"]["email"] == "gmailops@gmail.com"
+    assert c.post("/api/users", json={"email": "bad@example.com", "fullName": "Bad Domain", "role": "operations"}, headers=auth_headers(admin)).status_code == 400
     uid = new_u.json()["user"]["id"]
     assert c.patch(f"/api/users/{uid}", json={"role": "accounts"}, headers=auth_headers(admin)).json()["user"]["role"] == "accounts"
     assert c.delete(f"/api/users/{admin['user']['id']}", headers=auth_headers(admin)).status_code == 400

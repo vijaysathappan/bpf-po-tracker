@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @router.post("/request-otp")
 def route_request_otp(payload: dict = Body(default_factory=dict)):
     result = request_otp(get_db(), payload.get("email"))
-    return {"message": "OTP sent to your @bipolarfactory.com email.", **result}
+    return {"message": f"OTP sent to {result['email']}.", **result}
 
 
 @router.post("/verify-otp")

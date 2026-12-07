@@ -6,7 +6,7 @@ from ..db import get_db
 from ..deps import require_roles
 from ..errors import ApiError
 from ..services.audit import log_activity, soft_delete_row
-from ..services.auth_service import normalize_email, validate_bpf_email
+from ..services.auth_service import format_allowed_domains, normalize_email, validate_bpf_email
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 VALID_ROLES = {"admin", "operations", "support", "accounts", "management"}
@@ -28,7 +28,7 @@ def route_create_user(payload: dict = Body(default_factory=dict), user: dict = D
     role = str(payload.get("role") or "").strip()
 
     if not validate_bpf_email(email):
-        raise ApiError("User email must belong to @bipolarfactory.com.", status_code=400)
+        raise ApiError(f"User email must belong to {format_allowed_domains()}.", status_code=400)
     if not full_name:
         raise ApiError("Full name is required.", status_code=400)
     if role not in VALID_ROLES:
