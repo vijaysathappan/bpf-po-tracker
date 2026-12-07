@@ -15,7 +15,7 @@ def route_request_otp(payload: dict = Body(default_factory=dict)):
 
 @router.post("/verify-otp")
 def route_verify_otp(payload: dict = Body(default_factory=dict)):
-    return verify_otp(get_db(), payload.get("email"), payload.get("otp"))
+    return verify_otp(get_db(), payload.get("email"), payload.get("otp"), payload.get("otpToken"))
 
 
 @router.get("/me")

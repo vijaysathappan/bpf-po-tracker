@@ -46,7 +46,8 @@ class Settings:
     )
     otp_ttl_minutes: int = int(os.getenv("OTP_TTL_MINUTES", "10"))
     session_ttl_hours: int = int(os.getenv("SESSION_TTL_HOURS", "24"))
-    expose_dev_otp: bool = os.getenv("EXPOSE_DEV_OTP", "true").lower() != "false"
+    expose_dev_otp: bool = os.getenv("EXPOSE_DEV_OTP", "false").lower() == "true"
+    auth_secret: str = os.getenv("AUTH_SECRET", "").strip()
 
     # Mistral AI OCR & Structured Extraction Agent
     mistral_api_key: str = os.getenv("MISTRAL_API_KEY", "")

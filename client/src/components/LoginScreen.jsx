@@ -2,25 +2,19 @@ import React, { useState } from 'react';
 import { ShieldCheck, Mail, KeyRound, ArrowRight, CheckCircle2, Lock } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 
-const WORKSPACE_PROFILES = [
-  { email: 'vimal@bipolarfactory.com', role: 'Admin', note: 'Full platform & rates' },
-  { email: 'dispatch@bipolarfactory.com', role: 'Operations', note: 'Dispatch & rollout' },
-  { email: 'support@bipolarfactory.com', role: 'Support', note: 'Install & handover' },
-  { email: 'accounts@bipolarfactory.com', role: 'Accounts', note: 'Zoho billing & payments' },
-  { email: 'leadership@bipolarfactory.com', role: 'Management', note: 'Executive insights' },
-];
-
 export function LoginScreen({ onAuthenticated }) {
   const [step, setStep] = useState('email'); // 'email' | 'otp'
-  const [email, setEmail] = useState('vimal@bipolarfactory.com');
+  const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
-  const [otpHint, setOtpHint] = useState('');
+  const [otpToken, setOtpToken] = useState('');
+  const [statusNotice, setStatusNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   async function handleRequestOtp(e) {
     e.preventDefault();
     setError('');
+    setStatusNotice('');
     setLoading(true);
     try {
       const res = await apiRequest('/api/auth/request-otp', {
@@ -28,8 +22,9 @@ export function LoginScreen({ onAuthenticated }) {
         body: { email },
         token: '',
       });
-      setOtpHint(res.devOtpPreview || '');
-      setOtp(res.devOtpPreview || '');
+      setOtpToken(res.otpToken || '');
+      setOtp('');
+      setStatusNotice(`Verification code sent to ${res.email || email}. Check your inbox (and spam folder).`);
       setStep('otp');
     } catch (err) {
       setError(err.message);
@@ -45,7 +40,7 @@ export function LoginScreen({ onAuthenticated }) {
     try {
       const res = await apiRequest('/api/auth/verify-otp', {
         method: 'POST',
-        body: { email, otp },
+        body: { email, otp, otpToken },
         token: '',
       });
       onAuthenticated(res.token, res.user);
@@ -142,10 +137,9 @@ export function LoginScreen({ onAuthenticated }) {
             </form>
           ) : (
             <form onSubmit={handleVerifyOtp}>
-              {otpHint && (
+              {statusNotice && (
                 <div className="alert-box alert-info">
-                  <strong>Verification Code Dispatched:</strong>{' '}
-                  <span className="mono" style={{ fontWeight: 700, fontSize: 15 }}>{otpHint}</span>
+                  {statusNotice}
                 </div>
               )}
 
@@ -177,6 +171,9 @@ export function LoginScreen({ onAuthenticated }) {
                   className="btn btn-secondary"
                   onClick={() => {
                     setStep('email');
+                    setOtp('');
+                    setOtpToken('');
+                    setStatusNotice('');
                     setError('');
                   }}
                 >
@@ -189,29 +186,6 @@ export function LoginScreen({ onAuthenticated }) {
               </div>
             </form>
           )}
-
-          <div style={{ marginTop: 24, paddingTop: 18, borderTop: '1px solid var(--border-light)' }}>
-            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>
-              Team Directory Quick Fill
-            </div>
-            <div className="role-chip-grid">
-              {WORKSPACE_PROFILES.map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  className="role-chip"
-                  onClick={() => {
-                    setEmail(acc.email);
-                    setStep('email');
-                    setError('');
-                  }}
-                >
-                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>{acc.role}</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{acc.note}</div>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </section>
     </div>

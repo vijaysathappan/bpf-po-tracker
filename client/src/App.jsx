@@ -19,15 +19,23 @@ export function App() {
   const [activeTab, setActiveTab] = useState('overview');
 
   useEffect(() => {
+    const onUnauthorized = () => {
+      setStoredToken('');
+      setUser(null);
+    };
+    window.addEventListener('bpf-unauthorized', onUnauthorized);
+
     const token = getStoredToken();
     if (!token) {
       setCheckingSession(false);
-      return;
+      return () => window.removeEventListener('bpf-unauthorized', onUnauthorized);
     }
     apiRequest('/api/auth/me')
       .then((res) => setUser(res.user))
       .catch(() => setStoredToken(''))
       .finally(() => setCheckingSession(false));
+
+    return () => window.removeEventListener('bpf-unauthorized', onUnauthorized);
   }, []);
 
   function handleAuthenticated(token, authedUser) {

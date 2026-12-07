@@ -12,6 +12,14 @@ export function setStoredToken(token) {
   }
 }
 
+function handleUnauthorized(path) {
+  if (path.startsWith('/api/auth/request-otp') || path.startsWith('/api/auth/verify-otp')) {
+    return;
+  }
+  setStoredToken('');
+  window.dispatchEvent(new CustomEvent('bpf-unauthorized'));
+}
+
 export async function apiRequest(path, { method = 'GET', body, token } = {}) {
   const authToken = token !== undefined ? token : getStoredToken();
   const headers = { 'Content-Type': 'application/json' };
@@ -27,6 +35,9 @@ export async function apiRequest(path, { method = 'GET', body, token } = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401) {
+      handleUnauthorized(path);
+    }
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;
     err.details = data;
@@ -48,6 +59,9 @@ export async function apiUpload(path, formData) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401) {
+      handleUnauthorized(path);
+    }
     const err = new Error(data.error || `Upload failed (${res.status})`);
     err.status = res.status;
     err.details = data;

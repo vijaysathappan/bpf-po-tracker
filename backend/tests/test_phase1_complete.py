@@ -935,6 +935,86 @@ def test_easybuy_erp_po_extraction_manual_and_user_token_burst(ctx, monkeypatch)
     assert crystal_res["stores"][0]["region"] == "KA"
 
 
+def test_real_otp_mode_and_stateless_serverless_tokens(ctx, monkeypatch):
+    import smtplib
+    from app.services import auth_service
+
+    c: TestClient = ctx["client"]
+    db: sqlite3.Connection = ctx["db"]
+
+    prev_expose = settings.expose_dev_otp
+    prev_user = settings.smtp_user
+    prev_pass = settings.smtp_app_password
+    prev_provider = settings.email_provider
+    try:
+        settings.expose_dev_otp = False
+        settings.email_provider = "smtp"
+        settings.smtp_user = ""
+        settings.smtp_app_password = ""
+
+        # Missing SMTP credentials in real-OTP mode returns 503 instead of silently succeeding
+        no_smtp = c.post("/api/auth/request-otp", json={"email": "vjsathappan@gmail.com"})
+        assert no_smtp.status_code == 503
+
+        # SMTP authentication error returns clear 502 error
+        settings.smtp_user = "vijaysathappanaiprojects@gmail.com"
+        settings.smtp_app_password = "wrong-password"
+        monkeypatch.setattr(
+            auth_service,
+            "_send_otp_via_smtp",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(smtplib.SMTPAuthenticationError(535, b"Bad credentials")),
+        )
+        bad_smtp = c.post("/api/auth/request-otp", json={"email": "vjsathappan@gmail.com"})
+        assert bad_smtp.status_code == 502
+        assert "App Password" in bad_smtp.json()["error"]
+
+        # Real OTP delivery omits devOtpPreview and supports stateless cross-container verification
+        sent_codes: list[str] = []
+
+        def fake_send(_recipient: str, _name: str, code: str) -> bool:
+            sent_codes.append(code)
+            return True
+
+        monkeypatch.setattr(auth_service, "_send_otp_via_smtp", fake_send)
+        ok_req = c.post("/api/auth/request-otp", json={"email": "vjsathappan@gmail.com"})
+        assert ok_req.status_code == 200
+        body = ok_req.json()
+        assert body["emailDispatched"] is True
+        assert "devOtpPreview" not in body
+        assert body["otpToken"].startswith("otp1.")
+        assert len(sent_codes) == 1
+
+        # Simulate serverless instance switch where local SQLite otp_codes & sessions tables are empty
+        db.execute("DELETE FROM otp_codes")
+        ver = c.post(
+            "/api/auth/verify-otp",
+            json={"email": "vjsathappan@gmail.com", "otp": sent_codes[0], "otpToken": body["otpToken"]},
+        )
+        assert ver.status_code == 200
+        session_token = ver.json()["token"]
+        assert session_token.startswith("ses1.")
+
+        # Replay of same otpToken is blocked
+        replay = c.post(
+            "/api/auth/verify-otp",
+            json={"email": "vjsathappan@gmail.com", "otp": sent_codes[0], "otpToken": body["otpToken"]},
+        )
+        assert replay.status_code == 401
+
+        # Clear sessions table to simulate another Vercel container: signed session token still authenticates
+        db.execute("DELETE FROM sessions")
+        me = c.get("/api/auth/me", headers={"Authorization": f"Bearer {session_token}"})
+        assert me.status_code == 200
+        assert me.json()["user"]["email"] == "vjsathappan@gmail.com"
+        assert me.json()["user"]["role"] == "admin"
+    finally:
+        settings.expose_dev_otp = prev_expose
+        settings.smtp_user = prev_user
+        settings.smtp_app_password = prev_pass
+        settings.email_provider = prev_provider
+
+
+
 
 
 
