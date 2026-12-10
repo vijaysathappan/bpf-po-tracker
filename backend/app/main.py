@@ -14,6 +14,7 @@ from .errors import ApiError
 from .routes import ai_usage, audit, auth, claude, dashboard, dispatch, invoices, po_stores, pos, templates, users
 from .schema import initialize_schema
 from .seed import seed_database
+from .services.auth_service import get_email_delivery_status
 from .services.zoho_sync_service import run_zoho_sync
 
 
@@ -62,6 +63,7 @@ def create_app(db: sqlite3.Connection | None = None, *, seed: bool = True, enabl
             "status": "ok",
             "service": "bpf-po-invoice-tracker",
             "backend": "python-fastapi",
+            "emailDelivery": get_email_delivery_status(),
         }
 
     app.include_router(auth.router)

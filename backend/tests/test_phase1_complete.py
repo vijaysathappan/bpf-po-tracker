@@ -57,6 +57,14 @@ def ctx():
     settings.backup_dir = tmp_backups
     settings.smtp_user = ""
     settings.smtp_app_password = ""
+    settings.gmail_client_id = ""
+    settings.gmail_client_secret = ""
+    settings.gmail_refresh_token = ""
+    settings.gmail_sender_address = ""
+    settings.email_provider = "smtp"
+    settings.smtp_host = "smtp.gmail.com"
+    settings.smtp_port = 587
+    settings.smtp_security = "auto"
     settings.expose_dev_otp = True
 
     db = open_database(":memory:")
@@ -1012,6 +1020,97 @@ def test_real_otp_mode_and_stateless_serverless_tokens(ctx, monkeypatch):
         settings.smtp_user = prev_user
         settings.smtp_app_password = prev_pass
         settings.email_provider = prev_provider
+
+
+def test_gmail_smtp_transport_normalization_and_oauth2_modes(ctx, monkeypatch):
+    import smtplib
+    from app.services import auth_service
+
+    c: TestClient = ctx["client"]
+
+    # 1. Health endpoint exposes safe email delivery metadata without secrets
+    health = c.get("/api/health").json()
+    assert health["emailDelivery"]["configured"] is False
+    assert health["emailDelivery"]["mode"] == "unconfigured"
+    assert "smtp_app_password" not in str(health).lower()
+
+    # 2. App Password spaces and hyphens are normalized for smtp.gmail.com
+    assert auth_service._normalize_smtp_password("smtp.gmail.com", "abcd efgh ijkl mnop") == "abcdefghijklmnop"
+    assert auth_service._normalize_smtp_password("smtp.gmail.com", "abcd-efgh-ijkl-mnop") == "abcdefghijklmnop"
+    assert auth_service._resolve_sender_header("", "ops@gmail.com") == "BPF Application <ops@gmail.com>"
+    assert auth_service._resolve_sender_header("Custom <custom@bipolarfactory.com>", "ops@gmail.com") == "Custom <custom@bipolarfactory.com>"
+
+    # 3. Port 465 with SMTP_SECURITY=auto uses SMTP_SSL; port 587 uses STARTTLS
+    calls: list[dict] = []
+
+    class FakeSmtp:
+        def __init__(self, host, port, timeout=None, context=None):
+            calls.append({"kind": "ssl" if context is not None else "starttls", "host": host, "port": port})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self, context=None):
+            calls[-1]["starttls_called"] = context is not None
+
+        def login(self, user, password):
+            calls[-1]["login"] = (user, password)
+
+        def docmd(self, cmd, arg=""):
+            calls[-1]["docmd"] = (cmd, arg)
+            return (235, b"2.7.0 Accepted")
+
+        def send_message(self, msg):
+            calls[-1]["from"] = msg["From"]
+            calls[-1]["to"] = msg["To"]
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSmtp)
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+
+    settings.email_provider = "smtp"
+    settings.smtp_host = "smtp.gmail.com"
+    settings.smtp_port = 465
+    settings.smtp_security = "auto"
+    settings.smtp_user = "sender@gmail.com"
+    settings.smtp_app_password = "abcd efgh ijkl mnop"
+    assert auth_service._send_otp_via_smtp("vjsathappan@gmail.com", "Vijay", "123456") is True
+    assert calls[-1]["kind"] == "ssl"
+    assert calls[-1]["login"] == ("sender@gmail.com", "abcdefghijklmnop")
+
+    settings.smtp_port = 587
+    assert auth_service._send_otp_via_smtp("vjsathappan@gmail.com", "Vijay", "123456") is True
+    assert calls[-1]["kind"] == "starttls"
+    assert calls[-1]["starttls_called"] is True
+
+    # 4. Gmail OAuth2 XOAUTH2 (when SMTP_USER + GMAIL_* set without SMTP_APP_PASSWORD)
+    settings.smtp_app_password = ""
+    settings.gmail_client_id = "cid"
+    settings.gmail_client_secret = "csec"
+    settings.gmail_refresh_token = "rtok"
+    monkeypatch.setattr(auth_service, "_refresh_gmail_access_token", lambda: "ya29.fake-token")
+    assert auth_service._resolve_email_delivery_mode() == "smtp_xoauth2"
+    assert auth_service._send_otp_via_smtp("vjsathappan@gmail.com", "Vijay", "654321") is True
+    assert calls[-1]["docmd"][0] == "AUTH"
+    assert calls[-1]["docmd"][1].startswith("XOAUTH2 ")
+
+    # 5. Gmail REST API mode (EMAIL_PROVIDER=gmail_api)
+    api_sent: list[dict] = []
+    settings.email_provider = "gmail_api"
+    settings.smtp_user = ""
+    monkeypatch.setattr(
+        auth_service,
+        "_send_via_gmail_api",
+        lambda msg: api_sent.append({"to": msg["To"], "subject": msg["Subject"]}) or True,
+    )
+    assert auth_service._resolve_email_delivery_mode() == "gmail_api"
+    assert auth_service._send_otp_via_smtp("vjsathappan@gmail.com", "Vijay", "999111") is True
+    assert api_sent == [{"to": "vjsathappan@gmail.com", "subject": "Bipolar Factory Login Code: 999111"}]
 
 
 

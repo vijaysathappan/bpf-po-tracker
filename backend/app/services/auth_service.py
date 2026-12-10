@@ -1,14 +1,20 @@
 import base64
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from email.utils import formataddr, parseaddr
 import hashlib
 import hmac
+import html
 import json
 import os
+import re
 import secrets
 import smtplib
 import sqlite3
+import ssl
 from typing import Any
+
+import httpx
 
 from ..config import settings
 from ..errors import ApiError
@@ -61,20 +67,79 @@ def _verify_signed_payload(kind: str, token: str | None) -> dict[str, Any] | Non
     return payload
 
 
-def _send_otp_via_smtp(recipient_email: str, full_name: str, otp_code: str) -> bool:
-    if settings.email_provider == "console":
-        return False
-    smtp_user = settings.smtp_user.strip()
-    smtp_pass = settings.smtp_app_password.strip()
-    if settings.smtp_host.strip().lower() == "smtp.gmail.com" and len(smtp_pass.replace(" ", "")) == 16:
-        smtp_pass = smtp_pass.replace(" ", "")
-    if not smtp_user or not smtp_pass:
-        return False
+def _has_gmail_oauth() -> bool:
+    return bool(
+        settings.gmail_client_id.strip()
+        and settings.gmail_client_secret.strip()
+        and settings.gmail_refresh_token.strip()
+    )
 
-    sender = settings.gmail_sender_address.strip() or smtp_user
+
+def _has_smtp_password() -> bool:
+    return bool(settings.smtp_user.strip() and settings.smtp_app_password.strip())
+
+
+def _resolve_email_delivery_mode() -> str:
+    provider = settings.email_provider.strip().lower()
+    if provider == "console":
+        return "disabled"
+    if provider == "gmail_api":
+        return "gmail_api" if _has_gmail_oauth() else "unconfigured"
+    if provider in {"gmail", "gmail_oauth", "gmail_oauth2"}:
+        if _has_gmail_oauth():
+            return "gmail_api"
+        if _has_smtp_password():
+            return "smtp_password"
+        return "unconfigured"
+    if _has_smtp_password():
+        return "smtp_password"
+    if _has_gmail_oauth():
+        return "smtp_xoauth2" if settings.smtp_user.strip() else "gmail_api"
+    return "unconfigured"
+
+
+def get_email_delivery_status() -> dict[str, Any]:
+    mode = _resolve_email_delivery_mode()
+    return {
+        "provider": settings.email_provider,
+        "mode": mode,
+        "configured": mode not in {"disabled", "unconfigured"},
+        "smtpHost": settings.smtp_host.strip(),
+        "smtpPort": settings.smtp_port,
+        "smtpSecurity": settings.smtp_security.strip().lower() or "auto",
+        "hasSmtpUser": bool(settings.smtp_user.strip()),
+        "hasSmtpPassword": bool(settings.smtp_app_password.strip()),
+        "hasGmailOAuth": _has_gmail_oauth(),
+        "hasSenderOverride": bool(settings.gmail_sender_address.strip()),
+    }
+
+
+def _normalize_smtp_password(smtp_host: str, raw_pass: str) -> str:
+    cleaned = raw_pass.strip()
+    if smtp_host.strip().lower() == "smtp.gmail.com":
+        compact = re.sub(r"[\s-]+", "", cleaned)
+        if len(compact) == 16 and compact.isalnum():
+            return compact
+    return cleaned
+
+
+def _resolve_sender_header(raw_sender: str, fallback_email: str) -> str:
+    display_name, addr = parseaddr(raw_sender or "")
+    clean_addr = addr.strip()
+    if not clean_addr or "@" not in clean_addr:
+        clean_addr = fallback_email.strip()
+    if not clean_addr:
+        return ""
+    clean_name = display_name.strip() or "BPF Application"
+    return formataddr((clean_name, clean_addr))
+
+
+def _build_otp_message(sender_header: str, recipient_email: str, full_name: str, otp_code: str) -> EmailMessage:
+    safe_name = html.escape(full_name or "User")
     msg = EmailMessage()
     msg["Subject"] = f"Bipolar Factory Login Code: {otp_code}"
-    msg["From"] = sender if ("<" in sender and ">" in sender) else f"BPF Application <{sender}>"
+    if sender_header:
+        msg["From"] = sender_header
     msg["To"] = recipient_email
     msg.set_content(
         f"Hi {full_name},\n\n"
@@ -86,7 +151,7 @@ def _send_otp_via_smtp(recipient_email: str, full_name: str, otp_code: str) -> b
         f"""
         <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Arial,sans-serif;padding:20px;color:#07202e;">
           <h2 style="margin:0 0 12px;color:#0284c7;">Bipolar Factory Verification Code</h2>
-          <p>Hi {full_name},</p>
+          <p>Hi {safe_name},</p>
           <p>Use the one-time passcode below to sign in to your workspace:</p>
           <div style="font-size:28px;font-weight:800;letter-spacing:6px;padding:14px 20px;background:#e0f2fe;border-radius:10px;display:inline-block;color:#0369a1;">
             {otp_code}
@@ -96,20 +161,95 @@ def _send_otp_via_smtp(recipient_email: str, full_name: str, otp_code: str) -> b
         """,
         subtype="html",
     )
+    return msg
 
-    security = settings.smtp_security.strip().lower()
-    if security == "ssl" or (security == "auto" and settings.smtp_port == 465):
-        with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=15) as server:
-            server.login(smtp_user, smtp_pass)
+
+def _refresh_gmail_access_token() -> str:
+    resp = httpx.post(
+        "https://oauth2.googleapis.com/token",
+        data={
+            "client_id": settings.gmail_client_id.strip(),
+            "client_secret": settings.gmail_client_secret.strip(),
+            "refresh_token": settings.gmail_refresh_token.strip(),
+            "grant_type": "refresh_token",
+        },
+        timeout=15.0,
+    )
+    is_json = "application/json" in resp.headers.get("content-type", "").lower()
+    data = resp.json() if is_json else {}
+    if resp.status_code >= 400 or not data.get("access_token"):
+        err_code = data.get("error") or f"HTTP {resp.status_code}"
+        err_desc = data.get("error_description") or resp.text[:200]
+        raise RuntimeError(f"Gmail OAuth2 token refresh failed ({err_code}): {err_desc}")
+    return str(data["access_token"])
+
+
+def _send_via_gmail_api(msg: EmailMessage) -> bool:
+    access_token = _refresh_gmail_access_token()
+    raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+    resp = httpx.post(
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+        json={"raw": raw_b64},
+        timeout=15.0,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Gmail API send failed (HTTP {resp.status_code}): {resp.text[:240]}")
+    return True
+
+
+def _send_via_smtp_transport(msg: EmailMessage, auth_fn) -> None:
+    host = settings.smtp_host.strip() or "smtp.gmail.com"
+    port = settings.smtp_port
+    security = settings.smtp_security.strip().lower() or "auto"
+    tls_context = ssl.create_default_context()
+    use_ssl = security == "ssl" or (security == "auto" and port == 465)
+
+    if use_ssl:
+        with smtplib.SMTP_SSL(host, port, timeout=15, context=tls_context) as server:
+            auth_fn(server)
             server.send_message(msg)
     else:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+        with smtplib.SMTP(host, port, timeout=15) as server:
             server.ehlo()
             if security != "none":
-                server.starttls()
+                server.starttls(context=tls_context)
                 server.ehlo()
-            server.login(smtp_user, smtp_pass)
+            auth_fn(server)
             server.send_message(msg)
+
+
+def _send_otp_via_smtp(recipient_email: str, full_name: str, otp_code: str) -> bool:
+    mode = _resolve_email_delivery_mode()
+    if mode in {"disabled", "unconfigured"}:
+        return False
+
+    smtp_host = settings.smtp_host.strip() or "smtp.gmail.com"
+    smtp_user = settings.smtp_user.strip()
+    sender_header = _resolve_sender_header(settings.gmail_sender_address, smtp_user)
+    msg = _build_otp_message(sender_header, recipient_email, full_name, otp_code)
+
+    if mode == "gmail_api":
+        return _send_via_gmail_api(msg)
+
+    if mode == "smtp_xoauth2":
+        access_token = _refresh_gmail_access_token()
+
+        def _xoauth2_auth(server: smtplib.SMTP) -> None:
+            auth_bytes = f"user={smtp_user}\x01auth=Bearer {access_token}\x01\x01".encode("utf-8")
+            code, resp = server.docmd("AUTH", "XOAUTH2 " + base64.b64encode(auth_bytes).decode("ascii"))
+            if code != 235:
+                if code == 334:
+                    server.docmd("")
+                raise smtplib.SMTPAuthenticationError(code, resp)
+
+        _send_via_smtp_transport(msg, _xoauth2_auth)
+        return True
+
+    smtp_pass = _normalize_smtp_password(smtp_host, settings.smtp_app_password)
+    if not smtp_user or not smtp_pass:
+        return False
+    _send_via_smtp_transport(msg, lambda server: server.login(smtp_user, smtp_pass))
     return True
 
 
@@ -149,6 +289,15 @@ def request_otp(db: sqlite3.Connection, raw_email: str | None) -> dict[str, Any]
     if not user["is_active"]:
         raise ApiError("This user account is deactivated.", status_code=403)
 
+    delivery_mode = _resolve_email_delivery_mode()
+    delivery_configured = delivery_mode not in {"disabled", "unconfigured"}
+    if not settings.expose_dev_otp and not delivery_configured:
+        raise ApiError(
+            "Email OTP delivery is not configured. Set SMTP_USER/SMTP_USERNAME and a 16-character Gmail App Password "
+            "(SMTP_APP_PASSWORD/SMTP_PASSWORD), or configure Gmail OAuth2 (GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN).",
+            status_code=503,
+        )
+
     otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
     code_hash = _sha256(f"{email}:{otp_code}")
     expires_dt = datetime.now(timezone.utc) + timedelta(minutes=settings.otp_ttl_minutes)
@@ -175,25 +324,15 @@ def request_otp(db: sqlite3.Connection, raw_email: str | None) -> dict[str, Any]
         entity_type="auth",
         entity_id=user["id"],
         action="otp_requested",
-        metadata={"expiresAt": expires_at},
+        metadata={"expiresAt": expires_at, "deliveryMode": delivery_mode},
     )
-
-    smtp_configured = (
-        settings.email_provider != "console"
-        and bool(settings.smtp_user.strip())
-        and bool(settings.smtp_app_password.strip())
-    )
-    if not settings.expose_dev_otp and not smtp_configured:
-        raise ApiError(
-            "Email OTP delivery is not configured. Set SMTP_USERNAME and SMTP_PASSWORD (Gmail App Password) in your environment.",
-            status_code=503,
-        )
 
     smtp_sent = False
-    if smtp_configured:
+    if delivery_configured:
         try:
             smtp_sent = _send_otp_via_smtp(user["email"], user["full_name"], otp_code)
         except smtplib.SMTPAuthenticationError as exc:
+            smtp_detail = exc.smtp_error.decode("utf-8", errors="replace") if isinstance(exc.smtp_error, bytes) else str(exc.smtp_error or exc)
             log_activity(
                 db,
                 actor_user_id=user["id"],
@@ -202,11 +341,11 @@ def request_otp(db: sqlite3.Connection, raw_email: str | None) -> dict[str, Any]
                 entity_type="auth",
                 entity_id=user["id"],
                 action="otp_email_failed",
-                new_value=str(exc)[:240],
+                new_value=f"SMTP {exc.smtp_code}: {smtp_detail}"[:240],
             )
             if not settings.expose_dev_otp:
                 raise ApiError(
-                    "Gmail/SMTP authentication failed. Check SMTP_USERNAME and use a 16-character Gmail App Password in SMTP_PASSWORD.",
+                    f"Gmail/SMTP authentication failed ({exc.smtp_code}). Check SMTP_USER/SMTP_USERNAME and use a 16-character Gmail App Password in SMTP_APP_PASSWORD/SMTP_PASSWORD (or Gmail OAuth2). Detail: {smtp_detail[:160]}",
                     status_code=502,
                 )
         except Exception as exc:
@@ -221,7 +360,7 @@ def request_otp(db: sqlite3.Connection, raw_email: str | None) -> dict[str, Any]
                 new_value=str(exc)[:240],
             )
             if not settings.expose_dev_otp:
-                raise ApiError(f"Failed to send verification email via SMTP: {exc}", status_code=502)
+                raise ApiError(f"Failed to send verification email ({delivery_mode}): {exc}", status_code=502)
 
     out: dict[str, Any] = {
         "email": user["email"],
